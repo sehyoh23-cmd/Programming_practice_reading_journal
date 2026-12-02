@@ -2,282 +2,428 @@
 #include <string.h>
 
 #define MAX_BOOKS 100
+#define MAX_RELATIONS 20
+#define SAVE_FILE "reading_journal.txt"
 
 typedef struct {
-    int id;
-    char title[100];
-    char author[50];
-    int available;
+    char first[80];
+    char second[80];
+    char type[80];
+    char note[300];
+} Relation;
+
+typedef struct {
+    char title[160];
+    char author[100];
+    int status;  // 1: 읽을 예정, 2: 읽는 중, 3: 완독
+    int rating;  // 0: 미평가
+    char note[500];
+    Relation relations[MAX_RELATIONS];
+    int relationCount;
 } Book;
 
 Book books[MAX_BOOKS];
 int bookCount = 0;
-int nextId = 1;
+const char statusNames[4][24] = {"", "읽을 예정", "읽는 중", "완독"};
 
-int readLine(char text[], int size) {
-    if (fgets(text, size, stdin) == NULL) {
+// 문자열 한 줄을 읽고 마지막 줄바꿈을 지운다.
+// 긴 줄의 남은 글자는 비워서 다음 입력에 섞이지 않게 한다.
+int readLine(FILE *input, char text[], int size) {
+    if (fgets(text, size, input) == NULL) {
         return 0;
     }
 
-    int length = strlen(text);
-
+    int length = (int)strlen(text);
     if (length > 0 && text[length - 1] == '\n') {
         text[length - 1] = '\0';
         return 1;
     }
 
-    int ch = getchar();
-
-    if (ch == '\n' || ch == EOF) {
+    int ch = fgetc(input);
+    if (ch == '\n' || feof(input)) {
         return 1;
     }
-
     while (ch != '\n' && ch != EOF) {
-        ch = getchar();
+        ch = fgetc(input);
     }
-
     return 0;
 }
 
-int readNumber(int *number) {
+// 숫자 하나를 읽는다. 실패를 뜻하는 -1은 메뉴에서 쓰지 않는 값이다.
+int readNumber(FILE *input, int min, int max) {
     char line[32];
+    int number;
     char extra;
 
-    if (!readLine(line, sizeof(line))) {
-        return 0;
-    }
-
-    return sscanf(line, "%9d %c", number, &extra) == 1;
-}
-
-int readText(char text[], int size) {
-    if (!readLine(text, size)) {
-        printf("입력이 너무 길거나 끝났습니다.\n");
-        return 0;
-    }
-
-    if (text[strspn(text, " \t")] == '\0') {
-        printf("내용을 입력해 주세요.\n");
-        return 0;
-    }
-
-    return 1;
-}
-
-int findBookIndex(int id) {
-    for (int i = 0; i < bookCount; i++) {
-        if (books[i].id == id) {
-            return i;
+    if (readLine(input, line, sizeof(line))) {
+        // 숫자 뒤에 다른 문자가 있으면 변환 개수가 2가 된다.
+        if (sscanf(line, "%4d %c", &number, &extra) == 1 &&
+            number >= min && number <= max) {
+            return number;
         }
     }
-
     return -1;
 }
 
-void printBook(Book book) {
-    printf("\n도서 번호: %d\n", book.id);
-    printf("도서명: %s\n", book.title);
-    printf("저자: %s\n", book.author);
-    printf("대출 상태: %s\n", book.available ? "대출 가능" : "대출 중");
-}
-
-int selectBook(const char prompt[]) {
-    int id;
-
+int askNumber(const char prompt[], int min, int max) {
     printf("%s", prompt);
-
-    if (!readNumber(&id)) {
-        printf("도서 번호를 숫자로 입력해 주세요.\n");
-        return -1;
+    int number = readNumber(stdin, min, max);
+    if (number == -1 && !feof(stdin)) {
+        printf("%d~%d 사이의 숫자를 입력해 주세요.\n", min, max);
     }
-
-    int index = findBookIndex(id);
-
-    if (index == -1) {
-        printf("해당 도서를 찾을 수 없습니다.\n");
-    }
-
-    return index;
+    return number;
 }
 
-// 도서 등록
-void addBook(void) {
-    if (bookCount >= MAX_BOOKS) {
-        printf("더 이상 도서를 등록할 수 없습니다.\n");
-        return;
+int askText(const char prompt[], char text[], int size, int required) {
+    printf("%s", prompt);
+    if (!readLine(stdin, text, size)) {
+        puts("입력이 너무 길거나 끝났습니다.");
+        return 0;
     }
-
-    Book newBook;
-
-    printf("\n[도서 등록]\n");
-    printf("도서명: ");
-
-    if (!readText(newBook.title, sizeof(newBook.title))) {
-        return;
+    // 맨 앞부터 공백과 탭만 이어졌다면 빈 입력으로 본다.
+    if (text[strspn(text, " \t")] == '\0') {
+        text[0] = '\0';
+        if (required) {
+            puts("내용을 입력해 주세요.");
+            return 0;
+        }
     }
-
-    printf("저자: ");
-
-    if (!readText(newBook.author, sizeof(newBook.author))) {
-        return;
-    }
-
-    newBook.id = nextId++;
-    newBook.available = 1;
-    books[bookCount] = newBook;
-    bookCount++;
-
-    printf("도서가 등록되었습니다.\n");
+    return 1;
 }
 
-// 전체 도서 조회
+void printBook(int index) {
+    printf("%d. %s / %s [%s]\n", index + 1, books[index].title,
+           books[index].author, statusNames[books[index].status]);
+}
+
 void showBooks(void) {
-    printf("\n[전체 도서 목록]\n");
-
     if (bookCount == 0) {
-        printf("등록된 도서가 없습니다.\n");
-        return;
+        puts("등록된 책이 없습니다.");
     }
-
     for (int i = 0; i < bookCount; i++) {
-        printBook(books[i]);
+        printBook(i);
     }
 }
 
-// 도서 검색
-void searchBook(void) {
-    char search[100];
+void addBook(void) {
+    if (bookCount == MAX_BOOKS) {
+        puts("책장이 가득 찼습니다.");
+        return;
+    }
+
+    Book newBook = {0};
+    if (askText("제목: ", newBook.title, sizeof(newBook.title), 1) &&
+        askText("저자: ", newBook.author, sizeof(newBook.author), 1)) {
+        newBook.status = 1;
+        books[bookCount] = newBook;
+        bookCount++;
+        puts("책을 등록했습니다.");
+    }
+}
+
+void searchBooks(void) {
+    char keyword[160];
     int found = 0;
 
-    printf("\n[도서 검색]\n");
-    printf("검색할 도서명: ");
-
-    if (!readText(search, sizeof(search))) {
+    if (!askText("제목 또는 저자 검색: ", keyword, sizeof(keyword), 1)) {
         return;
     }
-
     for (int i = 0; i < bookCount; i++) {
-        if (strstr(books[i].title, search) != NULL) {
-            printBook(books[i]);
+        if (strstr(books[i].title, keyword) || strstr(books[i].author, keyword)) {
+            printBook(i);
             found = 1;
         }
     }
-
     if (!found) {
-        printf("검색 결과가 없습니다.\n");
+        puts("검색 결과가 없습니다.");
     }
 }
 
-// 도서 정보 수정
-void updateBook(void) {
-    printf("\n[도서 정보 수정]\n");
+void editBookInfo(int index) {
+    char title[160];
+    char author[100];
 
-    int index = selectBook("수정할 도서 번호: ");
-
-    if (index == -1) {
-        return;
+    if (askText("새 제목: ", title, sizeof(title), 1) &&
+        askText("새 저자: ", author, sizeof(author), 1)) {
+        strcpy(books[index].title, title);
+        strcpy(books[index].author, author);
+        puts("제목과 저자를 수정했습니다.");
     }
-
-    Book editedBook = books[index];
-
-    printf("새로운 도서명: ");
-
-    if (!readText(editedBook.title, sizeof(editedBook.title))) {
-        return;
-    }
-
-    printf("새로운 저자: ");
-
-    if (!readText(editedBook.author, sizeof(editedBook.author))) {
-        return;
-    }
-
-    books[index] = editedBook;
-    printf("도서 정보가 수정되었습니다.\n");
 }
 
-// 도서 삭제
-void deleteBook(void) {
-    printf("\n[도서 삭제]\n");
-
-    int index = selectBook("삭제할 도서 번호: ");
-
-    if (index == -1) {
+void editRecord(int index) {
+    char note[500];
+    int status = askNumber("1. 읽을 예정  2. 읽는 중  3. 완독: ", 1, 3);
+    if (status == -1) {
+        return;
+    }
+    int rating = askNumber("별점 (0: 미평가, 1~5점): ", 0, 5);
+    if (rating == -1 ||
+        !askText("한 줄 감상 (빈 줄이면 유지): ", note, sizeof(note), 0)) {
         return;
     }
 
+    books[index].status = status;
+    books[index].rating = rating;
+    if (note[0] != '\0') {
+        strcpy(books[index].note, note);
+    }
+    puts("독서 기록을 수정했습니다.");
+}
+
+void showRelations(int index) {
+    puts("\n[등장인물 관계]");
+    if (books[index].relationCount == 0) {
+        puts("아직 기록한 관계가 없습니다.");
+    }
+    for (int i = 0; i < books[index].relationCount; i++) {
+        Relation relation = books[index].relations[i];
+        printf("%d. %s --[%s]--> %s\n", i + 1, relation.first,
+               relation.type, relation.second);
+        if (relation.note[0] != '\0') {
+            printf("   메모: %s\n", relation.note);
+        }
+    }
+}
+
+void editRelation(int index, int position) {
+    Relation relation = {0};
+
+    if (!askText("첫 번째 인물: ", relation.first, sizeof(relation.first), 1) ||
+        !askText("두 번째 인물: ", relation.second, sizeof(relation.second), 1)) {
+        return;
+    }
+    if (strcmp(relation.first, relation.second) == 0) {
+        puts("서로 다른 인물의 이름을 입력해 주세요.");
+        return;
+    }
+    if (!askText("관계 (예: 친구, 스승): ", relation.type, sizeof(relation.type), 1) ||
+        !askText("관계 메모 (생략 가능): ", relation.note, sizeof(relation.note), 0)) {
+        return;
+    }
+
+    books[index].relations[position] = relation;
+    // 현재 개수와 인덱스가 같으면 첫 빈 칸에 새 관계를 넣은 것이다.
+    if (position == books[index].relationCount) {
+        books[index].relationCount++;
+    }
+    puts("관계를 기록했습니다.");
+}
+
+void deleteRelation(int index, int position) {
+    for (int i = position; i < books[index].relationCount - 1; i++) {
+        books[index].relations[i] = books[index].relations[i + 1];
+    }
+    books[index].relationCount--;
+    puts("관계를 삭제했습니다.");
+}
+
+void manageRelations(int index) {
+    while (!feof(stdin) && !ferror(stdin)) {
+        showRelations(index);
+        puts("1. 추가  2. 수정  3. 삭제  0. 돌아가기");
+        int menu = askNumber("선택: ", 0, 3);
+        int count = books[index].relationCount;
+
+        if (menu == 0) {
+            return;
+        }
+        if (menu == 1) {
+            if (count < MAX_RELATIONS) {
+                editRelation(index, count);
+            } else {
+                puts("한 권에 관계를 최대 20개까지 기록할 수 있습니다.");
+            }
+        }
+        if ((menu == 2 || menu == 3) && count > 0) {
+            int number = askNumber("관계 번호 (0: 취소): ", 0, count);
+            if (number > 0 && menu == 2) {
+                editRelation(index, number - 1);
+            }
+            if (number > 0 && menu == 3) {
+                deleteRelation(index, number - 1);
+            }
+        }
+    }
+}
+
+void deleteBook(int index) {
     for (int i = index; i < bookCount - 1; i++) {
         books[i] = books[i + 1];
     }
-
     bookCount--;
-    printf("도서가 삭제되었습니다.\n");
+    puts("책을 삭제했습니다.");
 }
 
-// 도서 대출
-void borrowBook(void) {
-    printf("\n[도서 대출]\n");
+void openBook(int index) {
+    while (!feof(stdin) && !ferror(stdin)) {
+        puts("\n[독서 기록]");
+        printBook(index);
+        if (books[index].rating == 0) {
+            puts("별점: 미평가");
+        } else {
+            printf("별점: %d/5\n", books[index].rating);
+        }
+        if (books[index].note[0] == '\0') {
+            puts("한 줄 감상: 기록 없음");
+        } else {
+            printf("한 줄 감상: %s\n", books[index].note);
+        }
+        showRelations(index);
+        puts("1. 독서 기록 수정  2. 관계 관리  3. 제목·저자 수정");
+        puts("4. 감상 지우기  5. 책 삭제  0. 돌아가기");
 
-    int index = selectBook("대출할 도서 번호: ");
-
-    if (index == -1) {
-        return;
-    }
-
-    if (books[index].available == 1) {
-        books[index].available = 0;
-        printf("도서 대출이 완료되었습니다.\n");
-    } else {
-        printf("이미 대출 중인 도서입니다.\n");
+        switch (askNumber("선택: ", 0, 5)) {
+            case 0:
+                return;
+            case 1:
+                editRecord(index);
+                break;
+            case 2:
+                manageRelations(index);
+                break;
+            case 3:
+                editBookInfo(index);
+                break;
+            case 4:
+                books[index].note[0] = '\0';
+                break;
+            case 5:
+                if (askNumber("책과 관계를 함께 삭제할까요? (1: 삭제, 0: 취소): ", 0, 1) == 1) {
+                    deleteBook(index);
+                    return;
+                }
+                break;
+        }
     }
 }
 
-// 도서 반납
-void returnBook(void) {
-    printf("\n[도서 반납]\n");
-
-    int index = selectBook("반납할 도서 번호: ");
-
-    if (index == -1) {
-        return;
+void showStats(void) {
+    int counts[4] = {0};
+    for (int i = 0; i < bookCount; i++) {
+        counts[books[i].status]++;
     }
 
-    if (books[index].available == 0) {
-        books[index].available = 1;
-        printf("도서 반납이 완료되었습니다.\n");
-    } else {
-        printf("이미 반납된 도서입니다.\n");
+    printf("\n[독서 현황] 총 %d권\n", bookCount);
+    for (int status = 1; status <= 3; status++) {
+        printf("%s: %d권\n", statusNames[status], counts[status]);
     }
+    if (bookCount > 0) {
+        printf("완독률: %.1f%%\n", 100.0 * counts[3] / bookCount);
+    }
+}
+
+// 기존 저장 파일과 호환되도록 파일 안에서는 상태를 0~2로 기록한다.
+int saveJournal(void) {
+    FILE *file = fopen(SAVE_FILE, "w");
+    if (file == NULL) {
+        puts("저장 파일을 열 수 없습니다.");
+        return 0;
+    }
+
+    fprintf(file, "%d\n", bookCount);
+    for (int i = 0; i < bookCount; i++) {
+        Book book = books[i];
+        fprintf(file, "%s\n%s\n%d\n%d\n%s\n%d\n", book.title, book.author,
+                book.status - 1, book.rating, book.note, book.relationCount);
+
+        for (int j = 0; j < book.relationCount; j++) {
+            Relation relation = book.relations[j];
+            fprintf(file, "%s\n%s\n%s\n%s\n", relation.first, relation.second,
+                    relation.type, relation.note);
+        }
+    }
+    int failed = ferror(file);
+    if (fclose(file) == EOF || failed) {
+        puts("저장하지 못했습니다.");
+        return 0;
+    }
+    puts("독서 기록을 저장했습니다.");
+    return 1;
+}
+
+int readSavedBook(FILE *file, int index) {
+    Book book = {0};
+
+    if (!readLine(file, book.title, sizeof(book.title)) ||
+        !readLine(file, book.author, sizeof(book.author))) {
+        return 0;
+    }
+    book.status = readNumber(file, 0, 2) + 1;
+    book.rating = readNumber(file, 0, 5);
+    if (book.status == 0 || book.rating == -1 ||
+        !readLine(file, book.note, sizeof(book.note))) {
+        return 0;
+    }
+    book.relationCount = readNumber(file, 0, MAX_RELATIONS);
+    if (book.relationCount == -1) {
+        return 0;
+    }
+
+    for (int j = 0; j < book.relationCount; j++) {
+        Relation relation = {0};
+        if (!readLine(file, relation.first, sizeof(relation.first)) ||
+            !readLine(file, relation.second, sizeof(relation.second)) ||
+            !readLine(file, relation.type, sizeof(relation.type)) ||
+            !readLine(file, relation.note, sizeof(relation.note))) {
+            return 0;
+        }
+        book.relations[j] = relation;
+    }
+    books[index] = book;
+    return 1;
+}
+
+int loadJournal(void) {
+    FILE *file = fopen(SAVE_FILE, "r");
+    if (file == NULL) {
+        return 1;  // 첫 실행처럼 읽을 파일이 없으면 빈 책장으로 시작한다.
+    }
+
+    int count = readNumber(file, 0, MAX_BOOKS);
+    if (count == -1) {
+        fclose(file);
+        return 0;
+    }
+    for (int i = 0; i < count; i++) {
+        if (!readSavedBook(file, i)) {
+            fclose(file);
+            return 0;
+        }
+    }
+
+    int valid = fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (!valid) {
+        return 0;
+    }
+    bookCount = count;
+    printf("저장된 독서 기록 %d권을 불러왔습니다.\n", bookCount);
+    return 1;
 }
 
 int main(void) {
-    int menu;
+    if (!loadJournal()) {
+        puts("저장 파일의 형식을 읽을 수 없습니다. 기존 파일을 보존하고 종료합니다.");
+        return 1;
+    }
 
-    while (1) {
-        printf("\n============================\n");
-        printf("       도서 관리 프로그램\n");
-        printf("============================\n");
-        printf("1. 도서 등록\n");
-        printf("2. 전체 도서 조회\n");
-        printf("3. 도서 검색\n");
-        printf("4. 도서 정보 수정\n");
-        printf("5. 도서 삭제\n");
-        printf("6. 도서 대출\n");
-        printf("7. 도서 반납\n");
-        printf("0. 프로그램 종료\n");
-        printf("============================\n");
-        printf("메뉴 선택: ");
+    while (!feof(stdin) && !ferror(stdin)) {
+        puts("\n======== 나의 독서 기록장 ========");
+        puts("1. 책 등록");
+        puts("2. 내 책장 보기");
+        puts("3. 제목·저자로 검색");
+        puts("4. 책 상세 보기 및 편집");
+        puts("5. 독서 현황");
+        puts("6. 지금 저장");
+        puts("0. 저장하고 종료");
 
-        if (!readNumber(&menu)) {
-            if (feof(stdin) || ferror(stdin)) {
-                return 0;
-            }
-
-            printf("메뉴 번호를 숫자로 입력해 주세요.\n");
-            continue;
-        }
-
-        switch (menu) {
+        switch (askNumber("메뉴 선택: ", 0, 6)) {
+            case 0:
+                if (saveJournal()) {
+                    return 0;
+                }
+                break;
             case 1:
                 addBook();
                 break;
@@ -285,25 +431,29 @@ int main(void) {
                 showBooks();
                 break;
             case 3:
-                searchBook();
+                searchBooks();
                 break;
-            case 4:
-                updateBook();
+            case 4: {
+                showBooks();
+                if (bookCount > 0) {
+                    int number = askNumber("책 번호 (0: 취소): ", 0, bookCount);
+                    if (number > 0) {
+                        openBook(number - 1);
+                    }
+                }
                 break;
+            }
             case 5:
-                deleteBook();
+                showStats();
                 break;
             case 6:
-                borrowBook();
+                saveJournal();
                 break;
-            case 7:
-                returnBook();
-                break;
-            case 0:
-                printf("프로그램을 종료합니다.\n");
-                return 0;
-            default:
-                printf("잘못된 메뉴입니다.\n");
         }
     }
+
+    if (saveJournal()) {
+        return 0;
+    }
+    return 1;
 }
