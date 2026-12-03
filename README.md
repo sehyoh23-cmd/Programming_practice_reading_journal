@@ -1,2 +1,2 @@
-# apple-picking-game
-a simple apple picking game
+# Programming_practice_project
+C언어로 만든 개인 독서 기록장입니다. 책별로 독서 상태, 별점, 한 줄 감상, 등장인물 관계를 기록하고 텍스트 파일에 저장해 다음 실행에서 다시 불러올 수 있습니다.
